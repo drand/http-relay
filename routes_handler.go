@@ -320,7 +320,7 @@ func GetInfoV2(c *grpc.Client) func(http.ResponseWriter, *http.Request) {
 			return
 		}
 
-		chains, err := c.GetChainInfo(r.Context(), m)
+		chains, err := c.FreshChainInfo(r.Context(), m)
 		if err != nil {
 			slog.Error("[GetInfoV2] failed to get ChainInfo", "error", err)
 			http.Error(w, "Failed to get ChainInfo", http.StatusInternalServerError)
