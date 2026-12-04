@@ -285,6 +285,10 @@ type JsonInfoV2 struct {
 	Hash        HexBytes `json:"chain_hash"`
 	Scheme      string   `json:"scheme"`
 	BeaconId    string   `json:"beacon_id"`
+	// GroupSize is the number of nodes in the current group, it changes upon resharing.
+	GroupSize uint32 `json:"group_size,omitempty"`
+
+	fetched time.Time
 }
 
 func NewInfoV2(resp *proto.ChainInfoPacket) *JsonInfoV2 {
@@ -296,6 +300,8 @@ func NewInfoV2(resp *proto.ChainInfoPacket) *JsonInfoV2 {
 		GenesisTime: resp.GetGenesisTime(),
 		GenesisSeed: resp.GetGroupHash(),
 		Hash:        resp.GetMetadata().GetChainHash(),
+		GroupSize:   resp.GetGroupSize(),
+		fetched:     clock(),
 	}
 }
 
@@ -347,11 +353,30 @@ func (c *Client) GetChainInfo(ctx context.Context, m *proto.Metadata) (*JsonInfo
 
 	c.log.Debug("Client GetChainInfo knownChains", "cache", "MISS")
 
-	in := &proto.ChainInfoRequest{
-		Metadata: m,
+	return c.fetchChainInfo(ctx, m)
+}
+
+// groupSizeTTL bounds how long FreshChainInfo serves a cached group size.
+const groupSizeTTL = time.Minute
+
+// FreshChainInfo is GetChainInfo with a group size at most groupSizeTTL old. If the refresh fails, it returns the
+// cached chain info, whose other fields never change for a given chain.
+func (c *Client) FreshChainInfo(ctx context.Context, m *proto.Metadata) (*JsonInfoV2, error) {
+	cached, err := c.GetChainInfo(ctx, m)
+	if err != nil || clock().Sub(cached.fetched) < groupSizeTTL {
+		return cached, err
 	}
 
-	resp, err := c.pc.ChainInfo(ctx, in)
+	info, err := c.fetchChainInfo(ctx, m)
+	if err != nil {
+		c.log.Warn("Client FreshChainInfo: serving a stale group size", "err", err)
+		return cached, nil
+	}
+	return info, nil
+}
+
+func (c *Client) fetchChainInfo(ctx context.Context, m *proto.Metadata) (*JsonInfoV2, error) {
+	resp, err := c.pc.ChainInfo(ctx, &proto.ChainInfoRequest{Metadata: m})
 	if err != nil {
 		return nil, err
 	}
@@ -363,7 +388,7 @@ func (c *Client) GetChainInfo(ctx context.Context, m *proto.Metadata) (*JsonInfo
 	// or beacon ID in metadata, not both.
 	c.knownChains.Store(info.BeaconId, info)
 
-	return info, err
+	return info, nil
 }
 
 // GetBeaconIds returns an array
